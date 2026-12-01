@@ -234,4 +234,5 @@ rapmac-core/
 ## License
 
 This project is licensed under the [MIT License](LICENSE).  
-Copyright (c) 2026 RapMac Team. Portions based on the educational architecture by Martin Carlisle and original contributors.
+Copyright (c) 2026 RapMac Team. Portions based on the educational architecture by Martin Carlisle and original contributors.  
+Engineered and optimized with **Antigravity** (Google DeepMind).
