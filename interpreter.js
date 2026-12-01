@@ -302,6 +302,10 @@ class RapMacInterpreter {
     this.mouseButtonsDown = [false, false, false];
     this.mouseButtonsPressed = [false, false, false];
     this.mouseButtonsReleased = [false, false, false];
+    if (this.graphOpen) {
+      this.graphOpen = false;
+      this.onGraphWindow('close');
+    }
     if (this._fnCache) this._fnCache.clear();
     else this._fnCache = new Map();
     this.onNodeHighlight(null);
@@ -368,6 +372,7 @@ class RapMacInterpreter {
     const b = (btn === 2) ? 1 : 0; // RAPTOR: Left_Button=0, Right_Button=1
     this.mouseButtonsDown[b] = true;
     this.mouseButtonsPressed[b] = true;
+    this.mouseButtonsReleased[b] = false;
     this.mouseX = Math.floor(x);
     this.mouseY = Math.floor(y);
 
@@ -618,30 +623,10 @@ class RapMacInterpreter {
       Get_Mouse_Y: () => this.mouseY,
       mouse_y: () => this.mouseY,
       Mouse_Y: () => this.mouseY,
-      mouse_button_pressed: (btn) => {
-        const b = btn || 0;
-        const val = Boolean(this.mouseButtonsPressed[b]);
-        this.mouseButtonsPressed[b] = false;
-        return val;
-      },
-      Mouse_Button_Pressed: (btn) => {
-        const b = btn || 0;
-        const val = Boolean(this.mouseButtonsPressed[b]);
-        this.mouseButtonsPressed[b] = false;
-        return val;
-      },
-      mouse_button_released: (btn) => {
-        const b = btn || 0;
-        const val = Boolean(this.mouseButtonsReleased[b]);
-        this.mouseButtonsReleased[b] = false;
-        return val;
-      },
-      Mouse_Button_Released: (btn) => {
-        const b = btn || 0;
-        const val = Boolean(this.mouseButtonsReleased[b]);
-        this.mouseButtonsReleased[b] = false;
-        return val;
-      },
+      mouse_button_pressed: (btn) => Boolean(this.mouseButtonsPressed[btn || 0]),
+      Mouse_Button_Pressed: (btn) => Boolean(this.mouseButtonsPressed[btn || 0]),
+      mouse_button_released: (btn) => Boolean(this.mouseButtonsReleased[btn || 0]),
+      Mouse_Button_Released: (btn) => Boolean(this.mouseButtonsReleased[btn || 0]),
       mouse_button_down: (btn) => Boolean(this.mouseButtonsDown[btn || 0]),
       Mouse_Button_Down: (btn) => Boolean(this.mouseButtonsDown[btn || 0]),
 
@@ -827,8 +812,8 @@ class RapMacInterpreter {
     masked = masked.replace(/\bmod\b/gi, ' % ');
     masked = masked.replace(/\brem\b/gi, ' % ');
 
-    // 7. Auto-call random() when used without parentheses (e.g. random * 6)
-    masked = masked.replace(/\brandom\b(?!\s*[\(\w])/gi, 'random()');
+    // 7. Auto-call 0-argument RAPTOR functions when used without parentheses (e.g. Is_Open, Key_Hit, Get_Mouse_x, random * 6)
+    masked = masked.replace(/\b(random|is_open|key_hit|get_key|get_key_string|get_mouse_x|get_mouse_y|mouse_x|mouse_y|get_max_width|get_max_height|get_window_width|get_window_height|random_color|random_extended_color)\b(?!\s*\()/gi, '$1()');
 
     // 8. Normalize identifier case: variables in RAPTOR are case-insensitive
     const reserved = new Set([
@@ -1622,12 +1607,20 @@ class RapMacInterpreter {
         if (stepData.type === 'WAIT_FOR_MOUSE_BUTTON') {
           this.activeNodeId = stepData.node.id;
           this.onNodeHighlight(stepData.node.id, 'executing');
+          const targetBtn = stepData.button !== undefined ? stepData.button : 0;
+          if (this.mouseButtonsPressed[targetBtn] || this.mouseButtonsReleased[targetBtn]) {
+            this.mouseButtonsPressed[targetBtn] = false;
+            this.mouseButtonsReleased[targetBtn] = false;
+            continue;
+          }
           const armMouseWait = () => {
             this.waitingForMouse = (clickInfo) => {
               if (stepData.button !== undefined && clickInfo.button !== stepData.button) {
                 armMouseWait();
                 return;
               }
+              this.mouseButtonsPressed[clickInfo.button] = false;
+              this.mouseButtonsReleased[clickInfo.button] = false;
               this.step();
             };
           };
@@ -1639,12 +1632,22 @@ class RapMacInterpreter {
         if (stepData.type === 'GET_MOUSE_BUTTON') {
           this.activeNodeId = stepData.node.id;
           this.onNodeHighlight(stepData.node.id, 'executing');
+          const targetBtn = stepData.button !== undefined ? stepData.button : 0;
+          if (this.mouseButtonsPressed[targetBtn] || this.mouseButtonsReleased[targetBtn]) {
+            this.mouseButtonsPressed[targetBtn] = false;
+            this.mouseButtonsReleased[targetBtn] = false;
+            this.setVariable(stepData.xVar, this.mouseX);
+            this.setVariable(stepData.yVar, this.mouseY);
+            continue;
+          }
           const armGetMouse = () => {
             this.waitingForMouse = (clickInfo) => {
               if (stepData.button !== undefined && clickInfo.button !== stepData.button) {
                 armGetMouse();
                 return;
               }
+              this.mouseButtonsPressed[clickInfo.button] = false;
+              this.mouseButtonsReleased[clickInfo.button] = false;
               this.setVariable(stepData.xVar, clickInfo.x);
               this.setVariable(stepData.yVar, clickInfo.y);
               this.step();
