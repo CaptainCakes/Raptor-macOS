@@ -47,6 +47,14 @@ const MAX_CALL_DEPTH = 250;
 const MAX_LOOP_ITERATIONS = 100000;
 const MAX_ARRAY_INDEX = 100000;
 
+const JS_RESERVED_WORDS = new Set([
+  'const', 'let', 'var', 'class', 'function', 'return', 'in', 'for', 'while', 'do',
+  'if', 'else', 'switch', 'case', 'default', 'break', 'continue', 'try', 'catch',
+  'finally', 'throw', 'new', 'this', 'super', 'import', 'export', 'with', 'yield',
+  'await', 'typeof', 'void', 'delete', 'instanceof', 'enum', 'eval', 'arguments',
+  'package', 'private', 'protected', 'public', 'static', 'implements', 'interface'
+]);
+
 const COLOR_NAMES_MAP = {
   black: 0,
   blue: 1,
@@ -95,7 +103,10 @@ const BUILTIN_PROCEDURES = new Set([
   'draw_bitmap',
   'redirect_input',
   'redirect_output',
-  'redirect_output_append'
+  'redirect_output_append',
+  'play_sound',
+  'play_sound_background',
+  'draw_board'
 ]);
 
 const BUILTIN_PROCEDURES_INFO = [
@@ -317,10 +328,20 @@ class RapMacInterpreter {
   // Keyboard events
   handleKeyDown(e) {
     const code = e.keyCode || (e.key ? e.key.charCodeAt(0) : 0);
-    const char = e.key && e.key.length === 1 ? e.key : '';
+    const keyNameMap = {
+      Escape: 'Esc',
+      ArrowUp: 'Up',
+      ArrowDown: 'Down',
+      ArrowLeft: 'Left',
+      ArrowRight: 'Right',
+      Enter: 'Return',
+      ' ': 'Space'
+    };
+    const char = keyNameMap[e.key] || (e.key && e.key.length === 1 ? e.key : (e.key || ''));
     this.keyBuffer.push({ code, char });
     this.keysDownMap[code] = true;
     if (e.key) this.keysDownMap[e.key.toLowerCase()] = true;
+    if (char) this.keysDownMap[char.toLowerCase()] = true;
 
     if (this.waitingForKey) {
       const cb = this.waitingForKey;
@@ -589,14 +610,67 @@ class RapMacInterpreter {
       Key_Down: (k) => Boolean(this.keysDownMap[typeof k === 'string' ? k.toLowerCase() : k]),
       get_mouse_x: () => this.mouseX,
       Get_Mouse_X: () => this.mouseX,
+      mouse_x: () => this.mouseX,
+      Mouse_X: () => this.mouseX,
       get_mouse_y: () => this.mouseY,
       Get_Mouse_Y: () => this.mouseY,
-      mouse_button_pressed: (btn) => Boolean(this.mouseButtonsPressed[btn || 0]),
-      Mouse_Button_Pressed: (btn) => Boolean(this.mouseButtonsPressed[btn || 0]),
-      mouse_button_released: (btn) => Boolean(this.mouseButtonsReleased[btn || 0]),
-      Mouse_Button_Released: (btn) => Boolean(this.mouseButtonsReleased[btn || 0]),
+      mouse_y: () => this.mouseY,
+      Mouse_Y: () => this.mouseY,
+      mouse_button_pressed: (btn) => {
+        const b = btn || 0;
+        const val = Boolean(this.mouseButtonsPressed[b]);
+        this.mouseButtonsPressed[b] = false;
+        return val;
+      },
+      Mouse_Button_Pressed: (btn) => {
+        const b = btn || 0;
+        const val = Boolean(this.mouseButtonsPressed[b]);
+        this.mouseButtonsPressed[b] = false;
+        return val;
+      },
+      mouse_button_released: (btn) => {
+        const b = btn || 0;
+        const val = Boolean(this.mouseButtonsReleased[b]);
+        this.mouseButtonsReleased[b] = false;
+        return val;
+      },
+      Mouse_Button_Released: (btn) => {
+        const b = btn || 0;
+        const val = Boolean(this.mouseButtonsReleased[b]);
+        this.mouseButtonsReleased[b] = false;
+        return val;
+      },
       mouse_button_down: (btn) => Boolean(this.mouseButtonsDown[btn || 0]),
       Mouse_Button_Down: (btn) => Boolean(this.mouseButtonsDown[btn || 0]),
+
+      // Built-in Tic-Tac-Toe Addin helpers (tic_tac_toe.dll parity)
+      get_row: (x, y) => Math.max(1, Math.min(3, 3 - Math.floor((Number(y) - 1) / 100))),
+      Get_Row: (x, y) => Math.max(1, Math.min(3, 3 - Math.floor((Number(y) - 1) / 100))),
+      get_col: (x, y) => Math.max(1, Math.min(3, Math.floor((Number(x) - 1) / 100) + 1)),
+      Get_Col: (x, y) => Math.max(1, Math.min(3, Math.floor((Number(x) - 1) / 100) + 1)),
+      who_won: (board) => {
+        if (!Array.isArray(board)) return 0;
+        const g = (r, c) => (Array.isArray(board[r]) ? board[r][c] : 0) || 0;
+        for (let i = 1; i <= 3; i++) {
+          if (g(i, 1) !== 0 && g(i, 1) === g(i, 2) && g(i, 2) === g(i, 3)) return g(i, 1);
+          if (g(1, i) !== 0 && g(1, i) === g(2, i) && g(2, i) === g(3, i)) return g(1, i);
+        }
+        if (g(1, 1) !== 0 && g(1, 1) === g(2, 2) && g(2, 2) === g(3, 3)) return g(1, 1);
+        if (g(1, 3) !== 0 && g(1, 3) === g(2, 2) && g(2, 2) === g(3, 1)) return g(1, 3);
+        return 0;
+      },
+      Who_Won: (board) => helpers.who_won(board),
+      game_over: (board) => {
+        if (helpers.who_won(board) !== 0) return true;
+        if (!Array.isArray(board)) return false;
+        for (let r = 1; r <= 3; r++) {
+          for (let c = 1; c <= 3; c++) {
+            if (!Array.isArray(board[r]) || !board[r][c]) return false;
+          }
+        }
+        return true;
+      },
+      Game_Over: (board) => helpers.game_over(board),
 
       // Operators helpers
       __raptor_rem: raptorRem,
@@ -640,12 +714,13 @@ class RapMacInterpreter {
       }
     };
 
-    const scopeSet = new Set(scopeKeys);
+    const safeScopeKeys = scopeKeys.map(k => (JS_RESERVED_WORDS.has(k) ? '__rv_' + k : k));
+    const scopeSet = new Set(safeScopeKeys);
     const helperKeys = Object.keys(helpers).filter(k => !scopeSet.has(k));
     const helperVals = helperKeys.map(k => helpers[k]);
 
     try {
-      const fn = new Function(...scopeKeys, ...helperKeys, `"use strict"; return (${transformed});`);
+      const fn = new Function(...safeScopeKeys, ...helperKeys, `"use strict"; return (${transformed});`);
       const result = fn(...scopeVals, ...helperVals);
       if (typeof result === 'number') {
         if (!isFinite(result)) {
@@ -756,7 +831,8 @@ class RapMacInterpreter {
       'load_bitmap', 'draw_bitmap',
       'is_open', 'get_window_width', 'get_window_height', 'get_max_width', 'get_max_height',
       'get_pixel', 'closest_color', 'key_hit', 'get_key', 'get_key_string', 'key_down',
-      'get_mouse_x', 'get_mouse_y', 'mouse_button_pressed', 'mouse_button_released', 'mouse_button_down',
+      'get_mouse_x', 'get_mouse_y', 'mouse_x', 'mouse_y', 'mouse_button_pressed', 'mouse_button_released', 'mouse_button_down',
+      'get_row', 'get_col', 'who_won', 'game_over',
       'pi', 'e', 'true', 'false', 'yes', 'no', 'filled', 'unfilled', 'left_button', 'right_button',
       'black', 'blue', 'green', 'cyan', 'red', 'magenta', 'brown', 'light_gray', 'dark_gray',
       'light_blue', 'light_green', 'light_cyan', 'light_red', 'light_magenta', 'yellow', 'white',
@@ -770,12 +846,14 @@ class RapMacInterpreter {
       if (reserved.has(lower)) {
         return lower;
       }
+      let canonical = match;
       for (const key of Object.keys(this.variables)) {
         if (key.toLowerCase() === lower) {
-          return key;
+          canonical = key;
+          break;
         }
       }
-      return match;
+      return JS_RESERVED_WORDS.has(canonical) ? ('__rv_' + canonical) : canonical;
     });
 
     // 9. Restore string literals
@@ -846,6 +924,16 @@ class RapMacInterpreter {
       }
       if (idx > MAX_ARRAY_INDEX) {
         throw new Error(`Array index [${idx}] for "${rawArrName}" exceeds maximum allowed size (${MAX_ARRAY_INDEX}).`);
+      }
+
+      const isStr = typeof this.variables[arrName] === 'string';
+      if (isStr) {
+        let strVal = this.variables[arrName];
+        const ch = (typeof value === 'number') ? String.fromCharCode(value) : (String(value || ' ')[0] || ' ');
+        while (strVal.length < idx) strVal += ' ';
+        this.variables[arrName] = strVal.slice(0, idx - 1) + ch + strVal.slice(idx);
+        this.onVariableChange({ ...this.variables });
+        return;
       }
 
       const isNew = !this.variables[arrName] || !Array.isArray(this.variables[arrName]);
@@ -1135,7 +1223,7 @@ class RapMacInterpreter {
         case 'loop': {
           let loopIterations = 0;
           while (true) {
-            if (++loopIterations > MAX_LOOP_ITERATIONS) {
+            if (!this.graphOpen && ++loopIterations > MAX_LOOP_ITERATIONS) {
               throw new Error(`Infinite loop detected in tab "${tabName}": exceeded ${MAX_LOOP_ITERATIONS.toLocaleString()} iterations.`);
             }
             if (node.beforeNodes && node.beforeNodes.length > 0) {
@@ -1363,9 +1451,44 @@ class RapMacInterpreter {
         break;
       }
 
-      case 'unfreeze_graph_window':
-      case 'update_graph_window': {
+      case 'unfreeze_graph_window': {
         this.onGraphWindow('unfreeze');
+        break;
+      }
+
+      case 'update_graph_window': {
+        this.onGraphWindow('update');
+        break;
+      }
+
+      case 'play_sound':
+      case 'play_sound_background': {
+        // Windows WAV sound playback is a no-op on macOS
+        break;
+      }
+
+      case 'draw_board': {
+        const board = procArgs.length > 0 ? this.evaluate(procArgs[0]) : null;
+        this.onGraphWindow('clear', { color: '#FFFFFF' });
+        this.onGraphWindow('draw_line', { x1: 100, y1: 1, x2: 100, y2: 300, color: '#000000' });
+        this.onGraphWindow('draw_line', { x1: 200, y1: 1, x2: 200, y2: 300, color: '#000000' });
+        this.onGraphWindow('draw_line', { x1: 1, y1: 100, x2: 300, y2: 100, color: '#000000' });
+        this.onGraphWindow('draw_line', { x1: 1, y1: 200, x2: 300, y2: 200, color: '#000000' });
+        if (Array.isArray(board)) {
+          for (let r = 1; r <= 3; r++) {
+            for (let c = 1; c <= 3; c++) {
+              const cell = Array.isArray(board[r]) ? board[r][c] : 0;
+              const cx = (c - 1) * 100 + 50;
+              const cy = (3 - r) * 100 + 50;
+              if (cell === 1) {
+                this.onGraphWindow('draw_line', { x1: cx - 30, y1: cy - 30, x2: cx + 30, y2: cy + 30, color: '#000080' });
+                this.onGraphWindow('draw_line', { x1: cx - 30, y1: cy + 30, x2: cx + 30, y2: cy - 30, color: '#000080' });
+              } else if (cell === 2) {
+                this.onGraphWindow('draw_circle', { x: cx, y: cy, radius: 32, color: '#800000', filled: false });
+              }
+            }
+          }
+        }
         break;
       }
 
@@ -1408,114 +1531,146 @@ class RapMacInterpreter {
     this.step();
   }
 
-  // Step single execution step
+  // Step single execution step (with high-speed batching when speedMs <= 20)
   step(userInputValue = null) {
     if (!this.generator) {
       if (!this.flowchart) return;
       this.generator = this.createExecutionGenerator(this.flowchart);
     }
 
+    const batchMax = (this.status === 'running' && this.speedMs <= 20) ? 200 : 1;
+    const batchStart = Date.now();
+    let pendingUserInput = userInputValue;
+
     try {
-      let result;
-      if (userInputValue !== null) {
-        result = this.generator.next(userInputValue);
-      } else {
-        result = this.generator.next();
-      }
+      for (let batchIdx = 0; batchIdx < batchMax; batchIdx++) {
+        let result;
+        if (pendingUserInput !== null) {
+          result = this.generator.next(pendingUserInput);
+          pendingUserInput = null;
+        } else {
+          result = this.generator.next();
+        }
 
-      if (result.done) {
-        this.status = 'finished';
-        this.activeNodeId = null;
-        this.onNodeHighlight(null);
-        this.onStatusChange(this.status);
-        this.onConsoleOutput('Flowchart execution complete.', 'system');
-        return;
-      }
-
-      const stepData = result.value;
-
-      // Handle input pause
-      if (stepData.type === 'INPUT_REQUEST') {
-        const wasRunning = (this.status === 'running');
-        this.status = 'waiting_input';
-        this.activeNodeId = stepData.node.id;
-        this.onNodeHighlight(stepData.node.id, 'executing');
-        this.onStatusChange(this.status);
-        this.onInputRequest(stepData.prompt, stepData.variable, (val) => {
-          if (this.status !== 'waiting_input') return;
-          this.status = wasRunning ? 'running' : 'paused';
+        if (result.done) {
+          this.status = 'finished';
+          this.activeNodeId = null;
+          this.onNodeHighlight(null);
           this.onStatusChange(this.status);
-          this.step(val);
-        });
-        return;
-      }
-
-      // Handle Delay_for procedure
-      if (stepData.type === 'DELAY_FOR') {
-        const delayMs = Math.max(0, Number(stepData.seconds) * 1000);
-        this.activeNodeId = stepData.node.id;
-        this.onNodeHighlight(stepData.node.id, 'executing');
-        this.timer = setTimeout(() => {
-          this.timer = null;
-          if (this.status === 'running' || this.status === 'paused') {
-            this.step();
-          }
-        }, delayMs);
-        return;
-      }
-
-      // Handle Wait_For_Key procedure
-      if (stepData.type === 'WAIT_FOR_KEY') {
-        this.activeNodeId = stepData.node.id;
-        this.onNodeHighlight(stepData.node.id, 'executing');
-        if (this.keyBuffer.length > 0) {
-          this.keyBuffer.shift();
-          this.timer = setTimeout(() => this.step(), 0);
+          this.onConsoleOutput('Flowchart execution complete.', 'system');
           return;
         }
-        this.waitingForKey = () => {
-          this.step();
-        };
-        return;
-      }
 
-      // Handle Wait_For_Mouse_Button procedure
-      if (stepData.type === 'WAIT_FOR_MOUSE_BUTTON') {
-        this.activeNodeId = stepData.node.id;
-        this.onNodeHighlight(stepData.node.id, 'executing');
-        this.waitingForMouse = () => {
-          this.step();
-        };
-        return;
-      }
+        const stepData = result.value;
 
-      // Handle Get_Mouse_Button procedure
-      if (stepData.type === 'GET_MOUSE_BUTTON') {
-        this.activeNodeId = stepData.node.id;
-        this.onNodeHighlight(stepData.node.id, 'executing');
-        this.waitingForMouse = (clickInfo) => {
-          this.setVariable(stepData.xVar, clickInfo.x);
-          this.setVariable(stepData.yVar, clickInfo.y);
-          this.step();
-        };
-        return;
-      }
-
-      // Highlighting active executing node (shines green)
-      if (stepData.type === 'START' || stepData.type === 'END') {
-        this.activeNodeId = stepData.nodeId;
-        this.onNodeHighlight(stepData.nodeId, 'executing');
-      } else if (stepData.node) {
-        this.activeNodeId = stepData.node.id;
-        this.onNodeHighlight(stepData.node.id, 'executing');
-      }
-
-      // If running continuously, schedule next step
-      if (this.status === 'running') {
-        if (this.speedMs <= 20 && typeof setImmediate === 'function') {
-          this.timer = setImmediate(() => {
-            this.step();
+        // Handle input pause
+        if (stepData.type === 'INPUT_REQUEST') {
+          const wasRunning = (this.status === 'running');
+          this.status = 'waiting_input';
+          this.activeNodeId = stepData.node.id;
+          this.onNodeHighlight(stepData.node.id, 'executing');
+          this.onStatusChange(this.status);
+          this.onInputRequest(stepData.prompt, stepData.variable, (val) => {
+            if (this.status !== 'waiting_input') return;
+            this.status = wasRunning ? 'running' : 'paused';
+            this.onStatusChange(this.status);
+            this.step(val);
           });
+          return;
+        }
+
+        // Handle Delay_for procedure
+        if (stepData.type === 'DELAY_FOR') {
+          const delayMs = Math.max(0, Number(stepData.seconds) * 1000);
+          this.activeNodeId = stepData.node.id;
+          this.onNodeHighlight(stepData.node.id, 'executing');
+          this.timer = setTimeout(() => {
+            this.timer = null;
+            if (this.status === 'running' || this.status === 'paused') {
+              this.step();
+            }
+          }, delayMs);
+          return;
+        }
+
+        // Handle Wait_For_Key procedure
+        if (stepData.type === 'WAIT_FOR_KEY') {
+          this.activeNodeId = stepData.node.id;
+          this.onNodeHighlight(stepData.node.id, 'executing');
+          if (this.keyBuffer.length > 0) {
+            this.keyBuffer.shift();
+            this.timer = setTimeout(() => this.step(), 0);
+            return;
+          }
+          this.waitingForKey = () => {
+            if (this.keyBuffer.length > 0) this.keyBuffer.shift();
+            this.step();
+          };
+          return;
+        }
+
+        // Handle Wait_For_Mouse_Button procedure
+        if (stepData.type === 'WAIT_FOR_MOUSE_BUTTON') {
+          this.activeNodeId = stepData.node.id;
+          this.onNodeHighlight(stepData.node.id, 'executing');
+          const armMouseWait = () => {
+            this.waitingForMouse = (clickInfo) => {
+              if (stepData.button !== undefined && clickInfo.button !== stepData.button) {
+                armMouseWait();
+                return;
+              }
+              this.step();
+            };
+          };
+          armMouseWait();
+          return;
+        }
+
+        // Handle Get_Mouse_Button procedure
+        if (stepData.type === 'GET_MOUSE_BUTTON') {
+          this.activeNodeId = stepData.node.id;
+          this.onNodeHighlight(stepData.node.id, 'executing');
+          const armGetMouse = () => {
+            this.waitingForMouse = (clickInfo) => {
+              if (stepData.button !== undefined && clickInfo.button !== stepData.button) {
+                armGetMouse();
+                return;
+              }
+              this.setVariable(stepData.xVar, clickInfo.x);
+              this.setVariable(stepData.yVar, clickInfo.y);
+              this.step();
+            };
+          };
+          armGetMouse();
+          return;
+        }
+
+        // Highlighting active executing node (shines green)
+        if (stepData.type === 'START' || stepData.type === 'END') {
+          this.activeNodeId = stepData.nodeId;
+        } else if (stepData.node) {
+          this.activeNodeId = stepData.node.id;
+        }
+
+        const isLastInBatch = (batchIdx === batchMax - 1) || (Date.now() - batchStart >= 8) || (this.status !== 'running');
+        if (isLastInBatch && this.activeNodeId) {
+          this.onNodeHighlight(this.activeNodeId, 'executing');
+        }
+        if (isLastInBatch) break;
+      }
+
+      // If running continuously, schedule next batch/step
+      if (this.status === 'running') {
+        if (this.speedMs <= 20) {
+          if (typeof setImmediate === 'function') {
+            this.timer = setImmediate(() => {
+              this.step();
+            });
+          } else {
+            this.timer = setTimeout(() => {
+              this.step();
+            }, 0);
+          }
         } else {
           this.timer = setTimeout(() => {
             this.step();

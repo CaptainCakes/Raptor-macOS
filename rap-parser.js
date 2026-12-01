@@ -129,11 +129,18 @@ class NrbfStreamParser {
   readPrimitive(pt) {
     if (pt === 1) return this.readBoolean();
     if (pt === 2) return this.readByte();
+    if (pt === 3) { const v = this.buf.readUInt16LE(this.pos); this.pos += 2; return String.fromCharCode(v); }
+    if (pt === 5) { const v = this.buf.slice(this.pos, this.pos + 16); this.pos += 16; return v.toString('hex'); }
+    if (pt === 6) { const v = this.buf.readDoubleLE(this.pos); this.pos += 8; return v; }
     if (pt === 7) { const v = this.buf.readInt16LE(this.pos); this.pos += 2; return v; }
     if (pt === 8) return this.readInt32();
     if (pt === 9) { const lo = this.buf.readInt32LE(this.pos); const hi = this.buf.readInt32LE(this.pos + 4); this.pos += 8; return lo; }
     if (pt === 11) { const v = this.buf.readFloatLE(this.pos); this.pos += 4; return v; }
     if (pt === 12) { const v = this.buf.readDoubleLE(this.pos); this.pos += 8; return v; }
+    if (pt === 13) { this.pos += 8; return 0; } // DateTime (ticks)
+    if (pt === 14) { const v = this.buf.readUInt16LE(this.pos); this.pos += 2; return v; }
+    if (pt === 15) { const v = this.buf.readUInt32LE(this.pos); this.pos += 4; return v; }
+    if (pt === 16) { this.pos += 8; return 0; }
     if (pt === 18) { this.pos += 8; return null; }
     throw new Error('Unhandled primitive type: ' + pt);
   }
@@ -211,35 +218,44 @@ class RapBinaryParser {
 
     let streamIdx = 0;
     const s0 = parseStreamAt(streamIdx++);
-    const version = (typeof s0.root === 'number') ? s0.root : (s0.root && s0.root.m_value !== undefined ? s0.root.m_value : 17);
+    const isLegacyV1 = Boolean(s0.root && typeof s0.root === 'object' && s0.root.__className === 'raptor.Oval');
 
+    let version = 17;
     let reverseLoop = false;
-    if (version >= 13) {
-      const s1 = parseStreamAt(streamIdx++);
-      reverseLoop = !!(s1.root && s1.root.m_value !== undefined ? s1.root.m_value : s1.root);
-    }
-
-    const sTabCount = parseStreamAt(streamIdx++);
-    const tabCount = (typeof sTabCount.root === 'number') ? sTabCount.root : (sTabCount.root && sTabCount.root.m_value !== undefined ? sTabCount.root.m_value : 1);
-
     const tabDescriptors = [];
-    for (let i = 0; i < tabCount; i++) {
-      if (streamIdx >= offsets.length - 1) break;
-      const sName = parseStreamAt(streamIdx++);
-      const name = typeof sName.root === 'string' ? sName.root : (sName.root && sName.root.value ? sName.root.value : ('Tab' + (i + 1)));
-      let kind = 0;
-      if (version >= 14 && streamIdx < offsets.length - 1) {
-        const sKind = parseStreamAt(streamIdx++);
-        kind = (sKind.root && sKind.root.value__ !== undefined) ? sKind.root.value__ : 0;
+
+    if (isLegacyV1) {
+      version = 1;
+      tabDescriptors.push({ name: 'main', kind: 0, paramCount: 0, preloadedAst: s0 });
+    } else {
+      version = (typeof s0.root === 'number') ? s0.root : (s0.root && s0.root.m_value !== undefined ? s0.root.m_value : 17);
+
+      if (version >= 13) {
+        const s1 = parseStreamAt(streamIdx++);
+        reverseLoop = !!(s1.root && s1.root.m_value !== undefined ? s1.root.m_value : s1.root);
       }
-      let paramCount = 0;
-      if ((kind === 1 || kind === 2) && streamIdx < offsets.length - 1) {
-        if (version >= 15 || kind === 2) {
-          const sParams = parseStreamAt(streamIdx++);
-          paramCount = (typeof sParams.root === 'number') ? sParams.root : (sParams.root && sParams.root.m_value !== undefined ? sParams.root.m_value : 0);
+
+      const sTabCount = parseStreamAt(streamIdx++);
+      const tabCount = (typeof sTabCount.root === 'number') ? sTabCount.root : (sTabCount.root && sTabCount.root.m_value !== undefined ? sTabCount.root.m_value : 1);
+
+      for (let i = 0; i < tabCount; i++) {
+        if (streamIdx >= offsets.length - 1) break;
+        const sName = parseStreamAt(streamIdx++);
+        const name = typeof sName.root === 'string' ? sName.root : (sName.root && sName.root.value ? sName.root.value : ('Tab' + (i + 1)));
+        let kind = 0;
+        if (version >= 14 && streamIdx < offsets.length - 1) {
+          const sKind = parseStreamAt(streamIdx++);
+          kind = (sKind.root && sKind.root.value__ !== undefined) ? sKind.root.value__ : 0;
         }
+        let paramCount = 0;
+        if ((kind === 1 || kind === 2) && streamIdx < offsets.length - 1) {
+          if (version >= 15 || kind === 2) {
+            const sParams = parseStreamAt(streamIdx++);
+            paramCount = (typeof sParams.root === 'number') ? sParams.root : (sParams.root && sParams.root.m_value !== undefined ? sParams.root.m_value : 0);
+          }
+        }
+        tabDescriptors.push({ name, kind, paramCount });
       }
-      tabDescriptors.push({ name, kind, paramCount });
     }
 
     const tabs = [];
@@ -247,10 +263,15 @@ class RapBinaryParser {
 
     for (let i = 0; i < tabDescriptors.length; i++) {
       const desc = tabDescriptors[i];
-      if (streamIdx >= offsets.length - 1) break;
-      const sAst = parseStreamAt(streamIdx++);
-      if (version >= 17 && streamIdx < offsets.length - 1) {
-        streamIdx++; // Ink overlay stream
+      let sAst;
+      if (desc.preloadedAst) {
+        sAst = desc.preloadedAst;
+      } else {
+        if (streamIdx >= offsets.length - 1) break;
+        sAst = parseStreamAt(streamIdx++);
+        if (version >= 17 && streamIdx < offsets.length - 1) {
+          streamIdx++; // Ink overlay stream
+        }
       }
 
       const parser = sAst.parser;
