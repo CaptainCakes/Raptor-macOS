@@ -235,4 +235,4 @@ rapmac-core/
 
 This project is licensed under the [MIT License](LICENSE).  
 Copyright (c) 2026 RapMac Team. Portions based on the educational architecture by Martin Carlisle and original contributors.  
-✦ Engineered and optimized with **Gemini** (Google DeepMind).
+<img src="gemini-credit-icon.png" width="18" height="18" align="absmiddle" alt="Gemini" /> Engineered and optimized with **Gemini** (Google DeepMind).
