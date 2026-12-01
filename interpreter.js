@@ -302,6 +302,8 @@ class RapMacInterpreter {
     this.mouseButtonsDown = [false, false, false];
     this.mouseButtonsPressed = [false, false, false];
     this.mouseButtonsReleased = [false, false, false];
+    if (this._fnCache) this._fnCache.clear();
+    else this._fnCache = new Map();
     this.onNodeHighlight(null);
     this.onVariableChange({});
     this.onStatusChange(this.status);
@@ -720,7 +722,14 @@ class RapMacInterpreter {
     const helperVals = helperKeys.map(k => helpers[k]);
 
     try {
-      const fn = new Function(...safeScopeKeys, ...helperKeys, `"use strict"; return (${transformed});`);
+      if (!this._fnCache) this._fnCache = new Map();
+      const cacheKey = trimmed + '\0' + safeScopeKeys.join(',');
+      let fn = this._fnCache.get(cacheKey);
+      if (!fn) {
+        fn = new Function(...safeScopeKeys, ...helperKeys, `"use strict"; return (${transformed});`);
+        if (this._fnCache.size >= 2000) this._fnCache.clear();
+        this._fnCache.set(cacheKey, fn);
+      }
       const result = fn(...scopeVals, ...helperVals);
       if (typeof result === 'number') {
         if (!isFinite(result)) {
@@ -1538,7 +1547,7 @@ class RapMacInterpreter {
       this.generator = this.createExecutionGenerator(this.flowchart);
     }
 
-    const batchMax = (this.status === 'running' && this.speedMs <= 20) ? 200 : 1;
+    const batchMax = (this.status === 'running' && this.speedMs <= 20) ? 2000 : 1;
     const batchStart = Date.now();
     let pendingUserInput = userInputValue;
 
@@ -1652,7 +1661,7 @@ class RapMacInterpreter {
           this.activeNodeId = stepData.node.id;
         }
 
-        const isLastInBatch = (batchIdx === batchMax - 1) || (Date.now() - batchStart >= 8) || (this.status !== 'running');
+        const isLastInBatch = (batchIdx === batchMax - 1) || (Date.now() - batchStart >= 12) || (this.status !== 'running');
         if (isLastInBatch && this.activeNodeId) {
           this.onNodeHighlight(this.activeNodeId, 'executing');
         }
