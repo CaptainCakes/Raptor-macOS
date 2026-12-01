@@ -50,8 +50,10 @@ class NrbfStreamParser {
     const objId = this.readInt32();
     const length = this.readInt32();
     const pt = this.readByte();
-    const arr = this.buf.slice(this.pos, this.pos + length);
-    this.pos += length;
+    const elemSizes = { 1: 1, 2: 1, 3: 2, 5: 16, 6: 8, 7: 2, 8: 4, 9: 8, 10: 1, 11: 4, 12: 8, 13: 8, 14: 2, 15: 4, 16: 8 };
+    const byteLen = length * (elemSizes[pt] || 1);
+    const arr = this.buf.slice(this.pos, this.pos + byteLen);
+    this.pos += byteLen;
     this.objects.set(objId, arr);
     return arr;
   }
@@ -588,7 +590,7 @@ class AstGenerator {
     this.writeBoolean(isAfter);
     this.writeBoolean(true);
     this.writeInt32(13);
-    this.writeInt32(textStr.length);
+    this.writeInt32(String(textStr || '').length);
     this.writeDrawingRect();
     if (comment) {
       this.writeCommentBox(comment);

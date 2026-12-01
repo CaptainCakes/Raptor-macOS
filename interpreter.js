@@ -34,6 +34,19 @@ const RAPMAC_COLORS = [
 
 const RAPTOR_COLORS = RAPMAC_COLORS;
 
+const RAPTOR_COLORS_RGB = RAPMAC_COLORS.map((hex) => {
+  const clean = hex.replace('#', '');
+  return [
+    parseInt(clean.substring(0, 2), 16),
+    parseInt(clean.substring(2, 4), 16),
+    parseInt(clean.substring(4, 6), 16)
+  ];
+});
+
+const MAX_CALL_DEPTH = 250;
+const MAX_LOOP_ITERATIONS = 100000;
+const MAX_ARRAY_INDEX = 100000;
+
 const COLOR_NAMES_MAP = {
   black: 0,
   blue: 1,
@@ -273,6 +286,11 @@ class RapMacInterpreter {
     this.activeNodeId = null;
     this.waitingForKey = null;
     this.waitingForMouse = null;
+    this.keyBuffer = [];
+    this.keysDownMap = {};
+    this.mouseButtonsDown = [false, false, false];
+    this.mouseButtonsPressed = [false, false, false];
+    this.mouseButtonsReleased = [false, false, false];
     this.onNodeHighlight(null);
     this.onVariableChange({});
     this.onStatusChange(this.status);
@@ -364,11 +382,8 @@ class RapMacInterpreter {
   getClosestColor(r, g, b) {
     let bestDist = Infinity;
     let bestIdx = 0;
-    for (let i = 0; i < RAPTOR_COLORS.length; i++) {
-      const hex = RAPTOR_COLORS[i].replace('#', '');
-      const cr = parseInt(hex.substring(0, 2), 16);
-      const cg = parseInt(hex.substring(2, 4), 16);
-      const cb = parseInt(hex.substring(4, 6), 16);
+    for (let i = 0; i < RAPTOR_COLORS_RGB.length; i++) {
+      const [cr, cg, cb] = RAPTOR_COLORS_RGB[i];
       const dist = (r - cr) ** 2 + (g - cg) ** 2 + (b - cb) ** 2;
       if (dist < bestDist) {
         bestDist = dist;
@@ -625,7 +640,8 @@ class RapMacInterpreter {
       }
     };
 
-    const helperKeys = Object.keys(helpers);
+    const scopeSet = new Set(scopeKeys);
+    const helperKeys = Object.keys(helpers).filter(k => !scopeSet.has(k));
     const helperVals = helperKeys.map(k => helpers[k]);
 
     try {
@@ -716,10 +732,12 @@ class RapMacInterpreter {
     // Unary minus with exponentiation: in RAPTOR -3**2 is (-3)**2 = 9
     masked = masked.replace(/(^|[+\-*/(,=<>!&|])\s*-\s*([a-zA-Z0-9_.]+(?:\[[^\]]+\]|\([^)]+\))?)\s*\*\*/g, '$1 (-$2) **');
 
-    // 6. Transform mod and rem operators
-    const opnd = '((?:[-+]?\\d+(?:\\.\\d+)?|[-+]?[a-zA-Z_][a-zA-Z0-9_]*(?:\\[[^\\]]+\\]|\\([^)]+\\))?))';
-    const modRe = new RegExp(opnd + '\\s+\\bmod\\b\\s+' + opnd, 'gi');
-    const remRe = new RegExp(opnd + '\\s+\\brem\\b\\s+' + opnd, 'gi');
+    // 6. Transform mod and rem operators (support unary sign on LHS only when not preceded by another operand)
+    const opndBase = '(?:\\d+(?:\\.\\d+)?|[a-zA-Z_][a-zA-Z0-9_]*(?:\\[[^\\]]+\\]|\\([^)]+\\))?)';
+    const opnd1 = '((?:(?<=^|[(,=<>!&|+\\-*/])\\s*[-+]?)?' + opndBase + ')';
+    const opnd2 = '([-+]?' + opndBase + ')';
+    const modRe = new RegExp(opnd1 + '\\s+\\bmod\\b\\s+' + opnd2, 'gi');
+    const remRe = new RegExp(opnd1 + '\\s+\\brem\\b\\s+' + opnd2, 'gi');
     masked = masked.replace(modRe, '__raptor_mod($1, $2)');
     masked = masked.replace(remRe, '__raptor_rem($1, $2)');
     masked = masked.replace(/\bmod\b/gi, ' % ');
@@ -788,6 +806,9 @@ class RapMacInterpreter {
       if (isNaN(r) || isNaN(c) || r < 1 || c < 1) {
         throw new Error(`Invalid 2D array index [${rExpr}, ${cExpr}] for "${rawArrName}". Indices must be positive integers starting from 1.`);
       }
+      if (r > MAX_ARRAY_INDEX || c > MAX_ARRAY_INDEX || (r * c) > 1000000) {
+        throw new Error(`2D array index [${r}, ${c}] for "${rawArrName}" exceeds maximum allowed dimensions.`);
+      }
 
       const isNew = !this.variables[arrName] || !Array.isArray(this.variables[arrName]);
       if (isNew) {
@@ -799,7 +820,8 @@ class RapMacInterpreter {
         if (!Array.isArray(matrix[i])) {
           matrix[i] = [];
         }
-        for (let j = 1; j <= c; j++) {
+        const startJ = Math.max(1, matrix[i].length);
+        for (let j = startJ; j <= c; j++) {
           if (matrix[i][j] === undefined) {
             matrix[i][j] = 0;
           }
@@ -822,6 +844,9 @@ class RapMacInterpreter {
       if (isNaN(idx) || idx < 1) {
         throw new Error(`Invalid array index [${idxExpr}] for "${rawArrName}". Indices must be positive integers starting from 1.`);
       }
+      if (idx > MAX_ARRAY_INDEX) {
+        throw new Error(`Array index [${idx}] for "${rawArrName}" exceeds maximum allowed size (${MAX_ARRAY_INDEX}).`);
+      }
 
       const isNew = !this.variables[arrName] || !Array.isArray(this.variables[arrName]);
       if (isNew) {
@@ -830,7 +855,8 @@ class RapMacInterpreter {
           this.variables[arrName][i] = 0;
         }
       } else {
-        for (let i = 1; i < idx; i++) {
+        const startI = Math.max(1, this.variables[arrName].length);
+        for (let i = startI; i < idx; i++) {
           if (this.variables[arrName][i] === undefined) {
             this.variables[arrName][i] = 0;
           }
@@ -908,6 +934,9 @@ class RapMacInterpreter {
   }
 
   *runSubchartOrProcedure(tab, callArgs = [], tabsMap) {
+    if (this.callStack.length >= MAX_CALL_DEPTH) {
+      throw new Error(`Maximum call stack depth (${MAX_CALL_DEPTH}) exceeded in "${tab.name}". Check for infinite recursion.`);
+    }
     this.currentTab = tab.name;
     this.onTabChange(tab.name);
 
@@ -1104,7 +1133,11 @@ class RapMacInterpreter {
         }
 
         case 'loop': {
+          let loopIterations = 0;
           while (true) {
+            if (++loopIterations > MAX_LOOP_ITERATIONS) {
+              throw new Error(`Infinite loop detected in tab "${tabName}": exceeded ${MAX_LOOP_ITERATIONS.toLocaleString()} iterations.`);
+            }
             if (node.beforeNodes && node.beforeNodes.length > 0) {
               yield* this.runNodeList(node.beforeNodes, tabName, tabsMap);
             }
