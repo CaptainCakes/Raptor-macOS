@@ -274,6 +274,12 @@ class RapMacInterpreter {
   }
 
   clearExecutionTimer() {
+    if (this._rafId !== null && this._rafId !== undefined) {
+      if (typeof cancelAnimationFrame === 'function') {
+        try { cancelAnimationFrame(this._rafId); } catch (e) {}
+      }
+      this._rafId = null;
+    }
     if (this.timer !== null && this.timer !== undefined) {
       if (typeof this.timer === 'object' && typeof clearImmediate === 'function') {
         try { clearImmediate(this.timer); } catch (e) {}
@@ -281,6 +287,17 @@ class RapMacInterpreter {
       try { clearTimeout(this.timer); } catch (e) {}
       this.timer = null;
     }
+  }
+
+  _emitVariableChange(force = false) {
+    if (!force && this.status === 'running' && this.speedMs <= 20) {
+      const now = Date.now();
+      if (this._lastVarEmitTs && (now - this._lastVarEmitTs) < 150) {
+        return;
+      }
+      this._lastVarEmitTs = now;
+    }
+    this.onVariableChange({ ...this.variables });
   }
 
   setSpeed(speedMs) {
@@ -434,9 +451,6 @@ class RapMacInterpreter {
     let trimmed = String(expr).trim();
     if (trimmed === '') return '';
 
-    // Transform RAPTOR expression syntax to JS
-    const transformed = this.transformExpression(trimmed);
-
     // Create sandbox scope from current variables (and outer scopes if inside a procedure)
     let activeVars = this.variables;
     if (this.callStack && this.callStack.length > 0) {
@@ -454,6 +468,29 @@ class RapMacInterpreter {
     }
     const scopeKeys = Object.keys(activeVars);
     const scopeVals = scopeKeys.map(k => activeVars[k]);
+    const safeScopeKeys = scopeKeys.map(k => (JS_RESERVED_WORDS.has(k) ? '__rv_' + k : k));
+    if (!this._fnCache) this._fnCache = new Map();
+    const cacheKey = trimmed + '\0' + safeScopeKeys.join(',');
+    const cachedEntry = this._fnCache.get(cacheKey);
+    if (cachedEntry) {
+      try {
+        const result = cachedEntry.fn(...scopeVals, ...cachedEntry.helperVals);
+        if (typeof result === 'number') {
+          if (!isFinite(result)) {
+            throw new Error('Division by zero or arithmetic overflow.');
+          }
+          if (isNaN(result) && !trimmed.toLowerCase().includes('nan')) {
+            throw new Error('Invalid arithmetic calculation (NaN) or array index out of bounds.');
+          }
+        }
+        return result;
+      } catch (err) {
+        throw new Error(`Error evaluating "${expr}": ${err.message}`);
+      }
+    }
+
+    // Transform RAPTOR expression syntax to JS (only on cache miss)
+    const transformed = this.transformExpression(trimmed);
 
     // Complete RAPTOR built-in mathematical, procedural & utility functions
     const helpers = {
@@ -701,20 +738,14 @@ class RapMacInterpreter {
       }
     };
 
-    const safeScopeKeys = scopeKeys.map(k => (JS_RESERVED_WORDS.has(k) ? '__rv_' + k : k));
     const scopeSet = new Set(safeScopeKeys);
     const helperKeys = Object.keys(helpers).filter(k => !scopeSet.has(k));
     const helperVals = helperKeys.map(k => helpers[k]);
 
     try {
-      if (!this._fnCache) this._fnCache = new Map();
-      const cacheKey = trimmed + '\0' + safeScopeKeys.join(',');
-      let fn = this._fnCache.get(cacheKey);
-      if (!fn) {
-        fn = new Function(...safeScopeKeys, ...helperKeys, `"use strict"; return (${transformed});`);
-        if (this._fnCache.size >= 2000) this._fnCache.clear();
-        this._fnCache.set(cacheKey, fn);
-      }
+      const fn = new Function(...safeScopeKeys, ...helperKeys, `"use strict"; return (${transformed});`);
+      if (this._fnCache.size >= 2000) this._fnCache.clear();
+      this._fnCache.set(cacheKey, { fn, helperVals });
       const result = fn(...scopeVals, ...helperVals);
       if (typeof result === 'number') {
         if (!isFinite(result)) {
@@ -901,7 +932,7 @@ class RapMacInterpreter {
       }
 
       matrix[r][c] = value;
-      this.onVariableChange({ ...this.variables });
+      this._emitVariableChange();
       return;
     }
 
@@ -926,7 +957,7 @@ class RapMacInterpreter {
         const ch = (typeof value === 'number') ? String.fromCharCode(value) : (String(value || ' ')[0] || ' ');
         while (strVal.length < idx) strVal += ' ';
         this.variables[arrName] = strVal.slice(0, idx - 1) + ch + strVal.slice(idx);
-        this.onVariableChange({ ...this.variables });
+        this._emitVariableChange();
         return;
       }
 
@@ -946,14 +977,14 @@ class RapMacInterpreter {
       }
 
       this.variables[arrName][idx] = value;
-      this.onVariableChange({ ...this.variables });
+      this._emitVariableChange();
       return;
     }
 
     // Normal scalar variable
     const targetKey = this.findNormalizedKey(trimmed) || trimmed;
     this.variables[targetKey] = value;
-    this.onVariableChange({ ...this.variables });
+    this._emitVariableChange();
   }
 
   findNormalizedKey(keyName) {
@@ -1674,7 +1705,12 @@ class RapMacInterpreter {
       // If running continuously, schedule next batch/step
       if (this.status === 'running') {
         if (this.speedMs <= 20) {
-          if (typeof setImmediate === 'function') {
+          if (this.graphOpen && typeof requestAnimationFrame === 'function') {
+            this._rafId = requestAnimationFrame(() => {
+              this._rafId = null;
+              this.step();
+            });
+          } else if (typeof setImmediate === 'function') {
             this.timer = setImmediate(() => {
               this.step();
             });
