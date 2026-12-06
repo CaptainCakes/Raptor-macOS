@@ -1,6 +1,6 @@
 {
   "name": "rapmac-core",
-  "version": "3.0.0",
+  "version": "3.6.10",
   "description": "Native Raptor Flowchart Interpreter, Binary .rap Parser & Desktop Engine for macOS",
   "main": "index.js",
   "bin": {
